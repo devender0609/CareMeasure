@@ -1,0 +1,9 @@
+{
+  "name": "CareMeasure",
+  "short_name": "CareMeasure",
+  "description": "PROMIS Adaptive Assessment Platform",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#f0f2f9",
+  "theme_color": "#2455e0"
+}

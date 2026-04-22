@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<meta name="theme-color" content="#2455e0"/>
+<title>CareMeasure — Assessment</title>
+<link rel="stylesheet" href="assets/styles.css"/>
+<style>
+  .scol { max-width:800px; margin:0 auto; padding-top:30px; }
+  .tbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:24px; }
+  .pt-inf { font-size:.85rem; font-weight:600; color:var(--t3); }
+  .x-btn {
+    font-family:var(--font); font-size:.9rem; font-weight:700;
+    color:#fff;
+    background:linear-gradient(140deg,#4a5e7a,#637492);
+    border:none; border-radius:var(--r-sm);
+    padding:11px 24px; cursor:pointer;
+    box-shadow:0 2px 10px rgba(74,94,122,.28);
+    position:relative; overflow:hidden;
+    transition:transform .2s ease, filter .2s ease, box-shadow .2s ease;
+  }
+  .x-btn::before { content:''; position:absolute; top:0; left:0; right:0; height:50%; background:rgba(255,255,255,.14); pointer-events:none; }
+  .x-btn:hover  { transform:scale(1.03) translateY(-1px); filter:brightness(1.1); }
+  .x-btn:active { transform:scale(.97); filter:brightness(.93); }
+  .load-c { background:var(--surface); border:1px solid var(--border); border-radius:var(--r-xl); padding:84px 28px; text-align:center; box-shadow:var(--sh); }
+  .load-c p { color:var(--t3); font-size:.9rem; font-weight:500; margin-top:12px; }
+  .fin-c { background:linear-gradient(135deg,var(--blue-lt),var(--teal-lt)); border:1px solid rgba(36,85,224,.18); border-radius:var(--r-xl); padding:72px 28px; text-align:center; box-shadow:var(--sh-lg); }
+  .fin-c p   { color:var(--t1); font-size:1.2rem; font-weight:800; margin-top:8px; }
+  .fin-c .fs { font-size:.85rem; color:var(--t3); margin-top:8px; font-weight:500; }
+</style>
+<script>
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{});
+  }
+</script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hdr">
+  <a href="index.html" class="brand-link" aria-label="Go to home page">
+    <div class="logo">
+      <svg viewBox="0 0 20 20" fill="none"><path d="M10 2v8M10 10l5.5-3.2M10 10l-5.5-3.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/><circle cx="10" cy="2" r="1.6" fill="#fff"/><circle cx="15.5" cy="6.8" r="1.6" fill="#fff"/><circle cx="4.5" cy="6.8" r="1.6" fill="#fff"/><circle cx="10" cy="18" r="1.8" fill="#fff"/><path d="M10 10v8" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>
+    </div>
+    <div><div class="brand">Care<em>Measure</em></div><div class="brand-sub">Assessment in Progress</div></div>
+  </a>
+  <div class="hdr-right" id="chip-slot"></div>
+</header>
+
+<div class="scol">
+
+  <div id="scr-load" class="load-c">
+    <div class="spin"></div>
+    <p>Preparing your assessment…</p>
+  </div>
+
+  <div id="scr-survey" style="display:none">
+    <div class="tbar">
+      <div class="pt-inf" id="pt-inf"></div>
+      <button class="x-btn" onclick="if(confirm('Exit? Your progress will be lost.')) location.href='index.html'">← Exit</button>
+    </div>
+    <div style="margin-bottom:34px">
+      <div class="prog-outer"><div class="prog-inner" id="prog" style="width:0%"></div></div>
+    </div>
+    <div class="q-card">
+      <div class="q-text" id="qtext"></div>
+      <div class="opts" id="opts"></div>
+    </div>
+  </div>
+
+  <div id="scr-fin" style="display:none" class="fin-c">
+    <div style="font-size:2.8rem;margin-bottom:4px;color:var(--blue)">✓</div>
+    <p>Assessment complete</p>
+    <div class="fs">Calculating your results — please wait a moment</div>
+  </div>
+
+</div>
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════
+   CareMeasure — Survey Page
+   PROMIS scoring/routing/calibration: UNCHANGED
+   Storage: clean model only, no legacy keys
+   ══════════════════════════════════════════════════ */
+
+/* ── Patient context from URL ── */
+const params = new URLSearchParams(window.location.search);
+const normId = v => (v||'').trim().toUpperCase();
+const activeCtx = (()=>{ try{return JSON.parse(sessionStorage.getItem('cm_active_patient')||'null')}catch(e){return null} })();
+const PID    = normId(params.get('pid') || activeCtx?.patientId || '');
+const PNAME  = (params.get('name') || activeCtx?.displayName || '').trim();
+
+/* Show patient chip in header */
+if(PID){
+  document.getElementById('chip-slot').innerHTML =
+    '<div class="pt-chip"><div class="pt-dot"></div><span>' + PID + (PNAME ? ' · ' + PNAME : '') + '</span></div>';
+  document.getElementById('pt-inf').textContent = PNAME ? PID + ' — ' + PNAME : PID;
+}
+
+/* ════════════════════════════════════════════
+   PROMIS INSTRUMENT — DO NOT MODIFY
+   Scoring, adaptive routing, and calibration
+   are preserved exactly from the original.
+   ════════════════════════════════════════════ */
+
+const RS = {
+  PF:['Without any difficulty','With a little difficulty','With some difficulty','With much difficulty','Unable to do'],
+  SR:['Not at all','A little bit','Somewhat','Quite a bit','Very much'],
+  PI:['Not at all','A little bit','Somewhat','Quite a bit','Very much'],
+  F: ['Not at all','A little bit','Somewhat','Quite a bit','Very much'],
+  A: ['Never','Rarely','Sometimes','Often','Always'],
+  D: ['Never','Rarely','Sometimes','Often','Always']
+};
+
+const BANK = [
+  {d:'PF', t:'Are you able to go up and down stairs at a normal pace?'},
+  {d:'PF', t:'Are you able to carry a laundry basket up one flight of stairs?'},
+  {d:'PI', t:'In the past 7 days, how much did pain interfere with your day-to-day activities?'},
+  {d:'PI', t:'In the past 7 days, how much did pain interfere with your enjoyment of social activities?'},
+  {d:'F',  t:'In the past 7 days, how fatigued did you feel?'},
+  {d:'F',  t:'In the past 7 days, did you run out of energy?'},
+  {d:'F',  t:'In the past 7 days, I felt tired.'},
+  {d:'A',  t:'In the past 7 days, I felt fearful.'},
+  {d:'A',  t:'In the past 7 days, I felt uneasy.'},
+  {d:'A',  t:'In the past 7 days, I felt nervous.'},
+  {d:'D',  t:'In the past 7 days, I felt hopeless.'},
+  {d:'D',  t:'In the past 7 days, I felt depressed.'},
+  {d:'D',  t:'In the past 7 days, I felt sad.'},
+  {d:'SR', t:'I was able to participate in work or school responsibilities as needed.'}
+];
+
+const ROUTER = [
+  {d:'SR', t:'I was able to keep up with my usual social responsibilities.'},
+  {d:'SR', t:'I could participate fully in my usual roles at work or school.'}
+];
+
+let CROSS = null;
+async function loadCross(){
+  try{
+    const r = await fetch('assets/crosswalk.json', {cache:'no-store'});
+    CROSS = await r.json();
+  }catch(e){ CROSS = null; }
+}
+
+function shuffle(a){ return a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(p=>p[1]); }
+
+function plan(){
+  const need={A:3,D:3,F:3,PI:2,PF:2,SR:1}, by={A:[],D:[],F:[],PI:[],PF:[],SR:[]};
+  shuffle(BANK).forEach(q=>by[q.d].push(q));
+  let out=[]; Object.entries(need).forEach(([k,c])=>out=out.concat(by[k].slice(0,c)));
+  return shuffle(out).slice(0,14);
+}
+
+function ours(res){
+  const by={PF:[],PI:[],F:[],A:[],D:[],SR:[]};
+  res.forEach(r=>by[r.d].push(r.v));
+  const pos={PF:true,SR:true,PI:false,F:false,A:false,D:false};
+  const T={};
+  for(const k of Object.keys(by)){
+    const arr=by[k]; if(!arr.length){T[k]=50;continue;}
+    const avg=arr.reduce((a,b)=>a+b,0)/arr.length;
+    T[k]=20+((pos[k]?avg:(6-avg))-1)/4*60;
+  }
+  return T;
+}
+
+function srMulti(o){
+  const m=CROSS?.models?.['SR_linear_multi']; if(!m) return o['SR']||50;
+  const c=m.coeffs||{};
+  let y=m.intercept+(c.OurSR||0)*(o['SR']||50)+(c.OurPF||0)*(o['PF']||50)
+    +(c.OurPI||0)*(o['PI']||50)+(c.OurF||0)*(o['F']||50)
+    +(c.OurA||0)*(o['A']||50)+(c.OurD||0)*(o['D']||50);
+  return Math.max(m.clip_min, Math.min(m.clip_max, y));
+}
+
+/* ── Survey state ── */
+let P=[], idx=0, responses=[], routed=false;
+
+async function init(){
+  await loadCross();
+  P = plan();
+  document.getElementById('scr-load').style.display  = 'none';
+  document.getElementById('scr-survey').style.display = 'block';
+  renderQ();
+}
+
+function renderQ(){
+  const q = P[idx]; if(!q){ finish(); return; }
+  document.getElementById('prog').style.width = Math.min(100, Math.round(idx/P.length*100)) + '%';
+  document.getElementById('qtext').textContent = q.t;
+  const grid   = document.getElementById('opts'); grid.innerHTML = '';
+  const labels = RS[q.d], isPF = q.d === 'PF';
+  labels.forEach((label, li) => {
+    const v = isPF ? (5-li) : (li+1);
+    const btn = document.createElement('button');
+    btn.className = 'opt opt-' + li;
+    btn.innerHTML = '<div class="opt-inner"><span class="opt-label">' + label + '</span></div>';
+    btn.onclick = () => {
+      responses.push({d:q.d, v}); idx++;
+      /* Adaptive SR routing — original logic, unchanged */
+      if(!routed && idx >= 10){
+        const interim = ours(responses), srEst = srMulti(interim);
+        const cntSR   = responses.filter(r=>r.d==='SR').length;
+        if(cntSR < 2 && Math.abs(srEst-50) <= 3){
+          const remain = P.slice(idx);
+          const extra  = ROUTER.filter(r=>!responses.some(x=>x.t===r.t));
+          P = [...P.slice(0,idx), ...extra.slice(0,2), ...remain].slice(0,16);
+        }
+        routed = true;
+      }
+      if(idx >= P.length) finish(); else renderQ();
+    };
+    grid.appendChild(btn);
+  });
+}
+
+/* ── Session storage: clean model ──────────────────────────────────────
+   Writes to exactly THREE places:
+     cm_hist_PID   — append to patient history array
+     cm_last_PID   — overwrite latest session for this patient
+     cm_selected_session (sessionStorage) — for results page to read first
+
+   NO legacy keys (cm_pending, promis_pending, cm_trend_key, etc.)
+─────────────────────────────────────────────────────────────────────── */
+function finish(){
+  document.getElementById('scr-survey').style.display = 'none';
+  document.getElementById('scr-fin').style.display    = 'block';
+
+  const now    = new Date();
+  const raw    = ours(responses);
+  const scores = {...raw, SR: srMulti(raw)};
+
+  const session = {
+    id:      'PROMIS-' + Math.floor(now.getTime()/1000),
+    t:       now.toISOString(),
+    pid:     PID,
+    name:    PNAME,
+    profile: { patientId: PID, displayName: PNAME },
+    scores:  scores
+  };
+
+  /* 1. Append to patient history */
+  const hk   = 'cm_hist_' + PID;
+  const hist = JSON.parse(localStorage.getItem(hk) || '[]');
+  hist.push(session);
+  localStorage.setItem(hk, JSON.stringify(hist));
+
+  /* 2. Overwrite latest */
+  localStorage.setItem('cm_last_' + PID, JSON.stringify(session));
+
+  /* 3. Store name */
+  if(PNAME) localStorage.setItem('cm_name_' + PID, PNAME);
+
+  /* 4. Set selected session for results page — primary read source */
+  try{ sessionStorage.setItem('cm_selected_session', JSON.stringify(session)); }catch(e){}
+
+  /* 5. Navigate to results */
+  setTimeout(() => {
+    location.href = 'results.html?' + new URLSearchParams({pid: PID, name: PNAME});
+  }, 700);
+}
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>

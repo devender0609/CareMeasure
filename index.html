@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<meta name="theme-color" content="#2455e0"/>
+<title>CareMeasure</title>
+<link rel="stylesheet" href="assets/styles.css"/>
+<style>
+  .hero { padding:40px 0 18px; overflow:visible; }
+  .kicker { display:inline-flex; align-items:center; gap:8px; font-size:.8rem; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--blue); margin-bottom:14px; line-height:1.25; white-space:nowrap; overflow:visible; padding-top:2px; }
+  .kicker-line { width:20px; height:2px; background:var(--blue); border-radius:2px; }
+  .hero h1 { font-size:2.5rem; font-weight:800; color:var(--t1); line-height:1.1; margin-bottom:0; letter-spacing:-.025em; white-space:nowrap; }
+  @media(max-width:640px){ .hero h1{ font-size:1.8rem; white-space:normal; } .hero{ padding:22px 0 14px; } }
+  .ch { display:flex; align-items:baseline; gap:14px; margin-bottom:24px; }
+  .ct { font-size:1.25rem; font-weight:800; color:var(--t1); letter-spacing:-.02em; }
+  .cs { font-size:.9rem; color:var(--t3); font-weight:500; }
+  .pid-hint { font-size:.82rem; color:var(--t3); font-weight:500; margin-bottom:2px; line-height:1.5; }
+
+  /* History modal overlay */
+  .modal-bg { display:none; position:fixed; inset:0; background:rgba(11,20,34,.45); z-index:900; align-items:center; justify-content:center; }
+  .modal-bg.open { display:flex; }
+  .modal { background:var(--surface); border-radius:var(--r-xl); box-shadow:var(--sh-xl); padding:28px 32px; max-width:680px; width:90vw; max-height:80vh; overflow-y:auto; }
+  .modal-title { font-size:1rem; font-weight:800; color:var(--t1); margin-bottom:16px; }
+  .modal-close { float:right; background:none; border:none; font-size:1.2rem; cursor:pointer; color:var(--t3); margin-top:-4px; }
+</style>
+<script>
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{});
+  }
+</script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hdr">
+  <a href="index.html" class="brand-link" aria-label="Go to home page">
+    <div class="logo">
+      <svg viewBox="0 0 20 20" fill="none"><path d="M10 2v8M10 10l5.5-3.2M10 10l-5.5-3.2" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/><circle cx="10" cy="2" r="1.6" fill="#fff"/><circle cx="15.5" cy="6.8" r="1.6" fill="#fff"/><circle cx="4.5" cy="6.8" r="1.6" fill="#fff"/><circle cx="10" cy="18" r="1.8" fill="#fff"/><path d="M10 10v8" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/></svg>
+    </div>
+    <div><div class="brand">Care<em>Measure</em></div><div class="brand-sub">PROMIS Assessment Platform</div></div>
+  </a>
+</header>
+
+<div class="hero fade-in">
+  <div class="kicker"><span class="kicker-line"></span>Patient-Reported Outcomes</div>
+  <h1>Validated PROMIS Assessments</h1>
+</div>
+
+<div class="card card-top-bar fade-in">
+  <div class="ch"><div class="ct">Patient Session</div><div class="cs">Enter patient details to begin or resume</div></div>
+
+  <div class="fg">
+    <div>
+      <label class="fl" for="pid">Patient ID <span class="req">*</span></label>
+      <input class="fi" type="text" id="pid" placeholder="e.g. PT-00142" autocomplete="off" spellcheck="false"/>
+    </div>
+    <div>
+      <label class="fl" for="pname">Display Name <span class="opt-l">(optional)</span></label>
+      <input class="fi" type="text" id="pname" placeholder="e.g. J. Smith" autocomplete="off"/>
+    </div>
+  </div>
+
+  <p class="pid-hint">💡 Use the same Patient ID each visit to track progress over time.</p>
+
+  <div class="act-row">
+    <button class="ab ab-start"  onclick="doStart()"> <span class="ab-ic">▶</span><span class="ab-lb">Start</span>   </button>
+    <button class="ab ab-latest" onclick="doLatest()"><span class="ab-ic">◎</span><span class="ab-lb">Latest</span>  </button>
+    <button class="ab ab-hist"   onclick="doHist()">  <span class="ab-ic">≡</span><span class="ab-lb">History</span> </button>
+    <button class="ab ab-new"    onclick="doNew()">   <span class="ab-ic">＋</span><span class="ab-lb">New Pt</span> </button>
+    <button class="ab ab-clear"  onclick="doClear()"> <span class="ab-ic">✕</span><span class="ab-lb">Clear</span>  </button>
+  </div>
+
+  <div id="recent-wrap"></div>
+</div>
+
+</div>
+
+<!-- History picker modal -->
+<div class="modal-bg" id="hist-modal">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal()">✕</button>
+    <div class="modal-title" id="modal-title">Session History</div>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ══════════════════════════════════════════════════
+   CareMeasure — Home Page
+   Clean session model, no legacy plumbing
+   ══════════════════════════════════════════════════ */
+
+const DK     = ['PF','PI','F','A','D','SR'];
+const DNAMES = {PF:'Physical Function',PI:'Pain Interference',F:'Fatigue',A:'Anxiety',D:'Depression',SR:'Social Roles'};
+const DCOLS  = {PF:'#2455e0',PI:'#d01c38',F:'#6e15ce',A:'#bc7506',D:'#0a8550',SR:'#b82270'};
+
+/* ── Storage helpers ── */
+function normId(v){ return (v||'').trim().toUpperCase(); }
+function histKey(pid){ return 'cm_hist_' + pid; }
+function lastKey(pid){ return 'cm_last_' + pid; }
+function nameKey(pid){ return 'cm_name_' + pid; }
+
+function loadHist(pid){
+  try{ return JSON.parse(localStorage.getItem(histKey(pid)) || '[]'); }
+  catch(e){ return []; }
+}
+function loadLast(pid){
+  try{ return JSON.parse(localStorage.getItem(lastKey(pid)) || 'null'); }
+  catch(e){ return null; }
+}
+function setSelected(session){
+  try{ sessionStorage.setItem('cm_selected_session', JSON.stringify(session)); }catch(e){}
+}
+
+/* ── Fields: blank on load ── */
+const $pid  = document.getElementById('pid');
+const $name = document.getElementById('pname');
+$pid.value = ''; $name.value = '';
+
+/* Normalize PID as user types, auto-fill name if known */
+$pid.addEventListener('input', () => {
+  const raw = $pid.value;
+  const norm = normId(raw);
+  if(raw !== norm) $pid.value = norm;
+  if(norm){
+    const stored = localStorage.getItem(nameKey(norm)) || '';
+    if(stored && !$name.value.trim()) $name.value = stored;
+    renderRecent(norm);
+  } else {
+    document.getElementById('recent-wrap').innerHTML = '';
+  }
+});
+
+function getPid(){ const v = normId($pid.value); $pid.value = v; return v; }
+function getName(){ return $name.value.trim(); }
+function requirePid(){
+  const p = getPid();
+  if(!p){ toast('Patient ID is required'); $pid.focus(); return null; }
+  return p;
+}
+
+/* ── Name conflict check ── */
+function confirmConflict(pid, newName){
+  const stored = localStorage.getItem(nameKey(pid));
+  if(!stored || !newName) return true;
+  if(stored.trim().toLowerCase() === newName.trim().toLowerCase()) return true;
+  return confirm(
+    'Patient ID "' + pid + '" is already on file under the name "' + stored + '".\n\n' +
+    'You entered: "' + newName + '"\n\n' +
+    'Click OK to continue with the existing record (name: "' + stored + '").\n' +
+    'Click Cancel to use a different Patient ID.'
+  );
+}
+
+/* ── Actions ── */
+function doStart(){
+  const pid = requirePid(); if(!pid) return;
+  const name = getName();
+  if(name && !confirmConflict(pid, name)) return;
+  /* Save name only if new or same patient */
+  const finalName = localStorage.getItem(nameKey(pid)) || name;
+  if(name) localStorage.setItem(nameKey(pid), finalName);
+  /* Clear any stale selected session from a previous flow */
+  try{ sessionStorage.removeItem('cm_selected_session'); }catch(e){}
+  try{ sessionStorage.setItem('cm_active_patient', JSON.stringify({patientId:pid, displayName:finalName})); }catch(e){}
+  location.href = 'survey.html?' + new URLSearchParams({pid, name: finalName});
+}
+
+function doLatest(){
+  const pid = requirePid(); if(!pid) return;
+  const hist = loadHist(pid);
+  const session = hist.length ? hist[hist.length - 1] : loadLast(pid);
+  if(!session){
+    toast('No saved results yet for this patient on this device.');
+    return;
+  }
+  const name = localStorage.getItem(nameKey(pid)) || getName() || session.name || '';
+  try{ sessionStorage.setItem('cm_active_patient', JSON.stringify({patientId:pid, displayName:name})); }catch(e){}
+  setSelected(session);
+  location.href = 'results.html?' + new URLSearchParams({pid, name, view:'latest'});
+}
+
+function doHist(){
+  const pid = requirePid(); if(!pid) return;
+  const hist = loadHist(pid);
+  if(!hist.length){
+    toast('No saved sessions for this patient on this device.');
+    return;
+  }
+  const name = localStorage.getItem(nameKey(pid)) || getName() || hist[hist.length-1].name || '';
+  try{ sessionStorage.setItem('cm_active_patient', JSON.stringify({patientId:pid, displayName:name})); }catch(e){}
+  setSelected(hist[hist.length - 1]);
+  location.href = 'results.html?' + new URLSearchParams({pid, name, view:'history'});
+}
+
+function buildHistTable(sorted, pid){
+  const rows = sorted.map((s,i) => {
+    const sc = s.scores||{};
+    const label = i===0 ? ' <span style="font-size:.6rem;font-weight:900;color:var(--blue);margin-left:6px">LATEST</span>' : '';
+    return '<tr>' +
+      '<td style="white-space:nowrap;font-size:.78rem">' + new Date(s.t).toLocaleString() + label + '</td>' +
+      DK.map(k=>'<td style="font-weight:700;color:'+DCOLS[k]+';font-size:.82rem">'+(sc[k]||50).toFixed(1)+'</td>').join('') +
+      '<td><button class="btn btn-p" style="font-size:.72rem;padding:6px 14px" onclick="selectSession(\'' + pid + '\',\'' + s.id + '\')">View</button></td>' +
+      '</tr>';
+  }).join('');
+  return '<div style="overflow-x:auto"><table class="dt">' +
+    '<thead><tr><th>Date / Time</th>' + DK.map(k=>'<th style="color:'+DCOLS[k]+'">'+ k +'</th>').join('') + '<th></th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table></div>';
+}
+
+function selectSession(pid, sid){
+  const hist = loadHist(pid);
+  const session = hist.find(s => s.id === sid);
+  if(!session){ toast('Session not found'); return; }
+  const name = localStorage.getItem(nameKey(pid)) || session.name || '';
+  setSelected(session);
+  closeModal();
+  location.href = 'results.html?' + new URLSearchParams({pid, name, view:'history'});
+}
+
+function closeModal(){
+  document.getElementById('hist-modal').classList.remove('open');
+}
+
+/* Close modal on background click */
+document.getElementById('hist-modal').addEventListener('click', e => {
+  if(e.target === document.getElementById('hist-modal')) closeModal();
+});
+
+function doNew(){
+  $pid.value = ''; $name.value = '';
+  document.getElementById('recent-wrap').innerHTML = '';
+  try{ sessionStorage.removeItem('cm_selected_session'); }catch(e){}
+  $pid.focus();
+  toast('Ready for new patient');
+}
+
+function doClear(){
+  const pid = requirePid(); if(!pid) return;
+  if(!confirm('Delete ALL sessions for "' + pid + '"?\n\nThis removes Latest, History, and the stored name for this patient.\nThis cannot be undone.')){
+    return;
+  }
+  localStorage.removeItem(histKey(pid));
+  localStorage.removeItem(lastKey(pid));
+  localStorage.removeItem(nameKey(pid));
+  /* If the current selected session belongs to this patient, clear it */
+  try{
+    const sel = JSON.parse(sessionStorage.getItem('cm_selected_session')||'null');
+    if(sel && normId(sel.pid) === pid) sessionStorage.removeItem('cm_selected_session');
+  }catch(e){}
+  document.getElementById('recent-wrap').innerHTML = '';
+  toast('History cleared for ' + pid);
+}
+
+/* ── Recent session preview ── */
+function renderRecent(pid){
+  const w = document.getElementById('recent-wrap');
+  const hist = loadHist(pid);
+  if(!hist.length){ w.innerHTML = ''; return; }
+  const last = hist[hist.length-1];
+  const sc   = last.scores || {};
+  const dt   = new Date(last.t).toLocaleString();
+  const chips = DK.map(k => '<span class="chip">' + k + ': ' + (sc[k]||50).toFixed(1) + '</span>').join('');
+  w.innerHTML = '<div class="recent" onclick="doLatest()">' +
+    '<div class="re-icon">📊</div>' +
+    '<div class="re-body">' +
+      '<div class="re-title">Most Recent Session</div>' +
+      '<div class="re-meta">' + dt + ' · ' + (last.id||'') + '</div>' +
+      '<div class="re-chips">' + chips + '</div>' +
+    '</div>' +
+    '<div style="color:var(--blue);font-weight:800;font-size:.9rem">→</div>' +
+  '</div>';
+}
+
+function toast(msg, dur){
+  dur = dur || 2800;
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), dur);
+}
+</script>
+</body>
+</html>
